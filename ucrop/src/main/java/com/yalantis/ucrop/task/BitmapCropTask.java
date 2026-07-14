@@ -185,13 +185,25 @@ public class BitmapCropTask extends AsyncTask<Void, Void, Throwable> {
      * Check the validity of the crop bounds
      */
     private void checkValidityCropBounds() {
+        int bitmapWidth = mViewBitmap.getWidth();
+        int bitmapHeight = mViewBitmap.getHeight();
+
         if (cropOffsetX < 0) {
             cropOffsetX = 0;
-            mCroppedImageWidth = mViewBitmap.getWidth();
+            mCroppedImageWidth = bitmapWidth;
         }
         if (cropOffsetY < 0) {
             cropOffsetY = 0;
-            mCroppedImageHeight = mViewBitmap.getHeight();
+            mCroppedImageHeight = bitmapHeight;
+        }
+        if (cropOffsetX >= bitmapWidth || cropOffsetY >= bitmapHeight) {
+            throw new IllegalArgumentException("Crop offset is outside bitmap bounds");
+        }
+
+        mCroppedImageWidth = Math.min(mCroppedImageWidth, bitmapWidth - cropOffsetX);
+        mCroppedImageHeight = Math.min(mCroppedImageHeight, bitmapHeight - cropOffsetY);
+        if (mCroppedImageWidth <= 0 || mCroppedImageHeight <= 0) {
+            throw new IllegalArgumentException("Crop size is invalid");
         }
     }
 
