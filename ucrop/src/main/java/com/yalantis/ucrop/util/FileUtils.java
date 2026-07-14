@@ -16,7 +16,10 @@
 
 package com.yalantis.ucrop.util;
 
+import static com.yalantis.ucrop.util.BitmapLoadUtils.close;
+
 import android.annotation.SuppressLint;
+import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.Context;
 import android.database.Cursor;
@@ -27,7 +30,12 @@ import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.text.TextUtils;
 import android.util.Log;
+import android.webkit.MimeTypeMap;
 
+import androidx.annotation.NonNull;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -35,9 +43,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.channels.FileChannel;
+import java.text.SimpleDateFormat;
 import java.util.Locale;
-
-import androidx.annotation.NonNull;
 
 /**
  * @author Peli
@@ -51,7 +58,209 @@ public class FileUtils {
      */
     private static final String TAG = "FileUtils";
 
+    public static final String GIF = ".gif";
+
+    public static final String WEBP = ".webp";
+
+    public static final String JPEG = ".jpeg";
+
     private FileUtils() {
+    }
+
+    /**
+     * is content://
+     *
+     * @param url
+     * @return
+     */
+    public static boolean isContent(String url) {
+        if (TextUtils.isEmpty(url)) {
+            return false;
+        }
+        return url.startsWith("content://");
+    }
+
+    /**
+     * 是否替换Output Uri
+     *
+     * @param context
+     * @param isForbidGifWebp 是否禁止裁剪Gif或webp
+     * @param inputUri        裁剪源文件
+     * @param outputUri       裁剪输出目录
+     * @return
+     */
+    public static Uri replaceOutputUri(Context context, boolean isForbidGifWebp, Uri inputUri, Uri outputUri) {
+        try {
+            String postfix = FileUtils.getPostfixDefaultEmpty(context, isForbidGifWebp, inputUri);
+            if (TextUtils.isEmpty(postfix)) {
+                return outputUri;
+            } else {
+                String outputPath = FileUtils.isContent(outputUri.toString()) ? outputUri.toString() : outputUri.getPath();
+                int lastIndexOf = outputPath.lastIndexOf(".");
+                outputPath = outputPath.replace(outputPath.substring(lastIndexOf), postfix);
+                outputUri = FileUtils.isContent(outputPath) ? Uri.parse(outputPath) : Uri.fromFile(new File(outputPath));
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+        return outputUri;
+    }
+
+    /**
+     * 生成图片的后缀
+     *
+     * @param context
+     * @param isForbidGifWebp 是否禁止裁剪Gif或Webp
+     * @param inputUri        裁剪源文件
+     * @return
+     */
+    public static String getPostfixDefaultJPEG(Context context, boolean isForbidGifWebp, Uri inputUri) {
+        String postfix = FileUtils.JPEG;
+        if (isForbidGifWebp) {
+            String mimeType = FileUtils.getMimeTypeFromMediaContentUri(context, inputUri);
+            if (FileUtils.isGif(mimeType)) {
+                postfix = FileUtils.GIF;
+            } else if (FileUtils.isWebp(mimeType)) {
+                postfix = FileUtils.WEBP;
+            }
+        }
+        return postfix;
+    }
+
+    /**
+     * 生成图片的后缀
+     *
+     * @param context
+     * @param isForbidGifWebp 是否禁止裁剪Gif或Webp
+     * @param inputUri        裁剪源
+     * @return
+     */
+    public static String getPostfixDefaultEmpty(Context context, boolean isForbidGifWebp, Uri inputUri) {
+        String postfix = "";
+        if (isForbidGifWebp) {
+            String mimeType = FileUtils.getMimeTypeFromMediaContentUri(context, inputUri);
+            if (FileUtils.isGif(mimeType)) {
+                postfix = FileUtils.GIF;
+            } else if (FileUtils.isWebp(mimeType)) {
+                postfix = FileUtils.WEBP;
+            }
+        }
+        return postfix;
+    }
+
+    /**
+     * 获取裁剪源路径
+     *
+     * @param inputUri
+     * @return
+     */
+    public static String getInputPath(Uri inputUri) {
+        return FileUtils.isContent(inputUri.toString())
+                || isHasHttp(inputUri.toString()) ? inputUri.toString() : inputUri.getPath();
+    }
+
+    /**
+     * isVideo
+     *
+     * @param url
+     * @return
+     */
+    public static boolean isUrlHasVideo(String url) {
+        return !TextUtils.isEmpty(url) && url.toLowerCase().endsWith(".mp4");
+    }
+
+    /**
+     * isVideo
+     *
+     * @param mimeType
+     * @return
+     */
+    public static boolean isHasVideo(String mimeType) {
+        return mimeType != null && mimeType.startsWith("video");
+    }
+
+    /**
+     * isAudio
+     *
+     * @param mimeType
+     * @return
+     */
+    public static boolean isHasAudio(String mimeType) {
+        return mimeType != null && mimeType.startsWith("audio");
+    }
+
+    /**
+     * is Network image
+     *
+     * @param path
+     * @return
+     */
+    public static boolean isHasHttp(String path) {
+        if (TextUtils.isEmpty(path)) {
+            return false;
+        }
+        return path.startsWith("http") || path.startsWith("https") || path.startsWith("/http") || path.startsWith("/https");
+    }
+
+    /**
+     * isGif
+     *
+     * @param mimeType
+     * @return
+     */
+    public static boolean isGif(String mimeType) {
+        return mimeType != null && (mimeType.equals("image/gif") || mimeType.equals("image/GIF"));
+    }
+
+    /**
+     * isWebp
+     *
+     * @param mimeType
+     * @return
+     */
+    public static boolean isWebp(String mimeType) {
+        return mimeType != null && (mimeType.equals("image/webp") || mimeType.equals("image/WEBP"));
+    }
+
+
+    /**
+     * 获取mimeType
+     *
+     * @param context
+     * @param uri
+     * @return
+     */
+    public static String getMimeTypeFromMediaContentUri(Context context, Uri uri) {
+        String mimeType;
+        if (uri.getScheme().equals(ContentResolver.SCHEME_CONTENT)) {
+            ContentResolver cr = context.getContentResolver();
+            mimeType = cr.getType(uri);
+        } else {
+            String fileExtension = MimeTypeMap.getFileExtensionFromUrl(uri
+                    .toString());
+            mimeType = MimeTypeMap.getSingleton().getMimeTypeFromExtension(
+                    fileExtension.toLowerCase());
+        }
+        return mimeType;
+    }
+
+
+    private static final SimpleDateFormat sf = new SimpleDateFormat("yyyyMMddHHmmssSSS");
+
+    public static String getCreateFileName(String prefix) {
+        long millis = System.currentTimeMillis();
+        return prefix + sf.format(millis);
+    }
+
+    /**
+     * 根据时间戳创建文件名
+     *
+     * @param prefix 前缀名
+     * @return
+     */
+    public static String getCreateFileName() {
+        long millis = System.currentTimeMillis();
+        return sf.format(millis);
     }
 
     /**
@@ -219,7 +428,7 @@ public class FileUtils {
      * Simply skipping this step if the paths are identical.
      *
      * @param pathFrom Represents the source file
-     * @param pathTo Represents the destination file
+     * @param pathTo   Represents the destination file
      */
     public static void copyFile(@NonNull String pathFrom, @NonNull String pathTo) throws IOException {
         if (pathFrom.equalsIgnoreCase(pathTo)) {
@@ -246,7 +455,7 @@ public class FileUtils {
      *
      * @param context The context from which to require the {@link android.content.ContentResolver}
      * @param uriFrom Represents the source file
-     * @param uriTo Represents the destination file
+     * @param uriTo   Represents the destination file
      */
     public static void copyFile(@NonNull Context context, @NonNull Uri uriFrom, @NonNull Uri uriTo) throws IOException {
         if (uriFrom.equals(uriTo)) {
@@ -260,16 +469,44 @@ public class FileUtils {
             osTo = context.getContentResolver().openOutputStream(uriTo);
 
             if (isFrom instanceof FileInputStream && osTo instanceof FileOutputStream) {
-                FileChannel inputChannel = ((FileInputStream)isFrom).getChannel();
-                FileChannel outputChannel = ((FileOutputStream)osTo).getChannel();
+                FileChannel inputChannel = ((FileInputStream) isFrom).getChannel();
+                FileChannel outputChannel = ((FileOutputStream) osTo).getChannel();
                 inputChannel.transferTo(0, inputChannel.size(), outputChannel);
             } else {
                 throw new IllegalArgumentException("The input or output URI don't represent a file. " +
-                                                   "uCrop requires then to represent files in order to work properly.");
+                        "uCrop requires then to represent files in order to work properly.");
             }
         } finally {
             if (isFrom != null) isFrom.close();
             if (osTo != null) osTo.close();
+        }
+    }
+
+    /**
+     * 复制文件
+     *
+     * @param is 文件输入流
+     * @param os 文件输出流
+     * @return
+     */
+    public static boolean writeFileFromIS(final InputStream is, final OutputStream os) {
+        OutputStream osBuffer = null;
+        BufferedInputStream isBuffer = null;
+        try {
+            isBuffer = new BufferedInputStream(is);
+            osBuffer = new BufferedOutputStream(os);
+            byte[] data = new byte[1024];
+            for (int len; (len = isBuffer.read(data)) != -1; ) {
+                os.write(data, 0, len);
+            }
+            os.flush();
+            return true;
+        } catch (Exception e) {
+            e.printStackTrace();
+            return false;
+        } finally {
+            close(isBuffer);
+            close(osBuffer);
         }
     }
 

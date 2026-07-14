@@ -37,8 +37,6 @@ public class BitmapLoadTask extends AsyncTask<Void, Void, BitmapLoadTask.BitmapW
 
     private static final String TAG = "BitmapWorkerTask";
 
-    private static final int MAX_BITMAP_SIZE = 100 * 1024 * 1024;   // 100 MB
-
     private final WeakReference<Context> mContext;
     private Uri mInputUri;
     private Uri mOutputUri;
@@ -76,6 +74,7 @@ public class BitmapLoadTask extends AsyncTask<Void, Void, BitmapLoadTask.BitmapW
         mBitmapLoadCallback = loadCallback;
     }
 
+
     @Override
     @NonNull
     protected BitmapWorkerResult doInBackground(Void... params) {
@@ -94,9 +93,15 @@ public class BitmapLoadTask extends AsyncTask<Void, Void, BitmapLoadTask.BitmapW
             return new BitmapWorkerResult(e);
         }
 
-        final BitmapFactory.Options options = new BitmapFactory.Options();
+        BitmapFactory.Options options = new BitmapFactory.Options();
         options.inJustDecodeBounds = true;
-        options.inSampleSize = BitmapLoadUtils.calculateInSampleSize(options, mRequiredWidth, mRequiredHeight);
+        try {
+            InputStream stream = context.getContentResolver().openInputStream(mInputUri);
+            BitmapFactory.decodeStream(stream, null, options);
+            options.inSampleSize = BitmapLoadUtils.computeSize(options.outWidth,options.outHeight);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
         options.inJustDecodeBounds = false;
 
         Bitmap decodeSampledBitmap = null;
@@ -113,7 +118,7 @@ public class BitmapLoadTask extends AsyncTask<Void, Void, BitmapLoadTask.BitmapW
                 } finally {
                     BitmapLoadUtils.close(stream);
                 }
-                if (checkSize(decodeSampledBitmap, options)) continue;
+                if (BitmapLoadUtils.checkSize(decodeSampledBitmap, options)) continue;
                 decodeAttemptSuccess = true;
             } catch (OutOfMemoryError error) {
                 Log.e(TAG, "doInBackground: BitmapFactory.decodeFileDescriptor: ", error);
@@ -218,12 +223,4 @@ public class BitmapLoadTask extends AsyncTask<Void, Void, BitmapLoadTask.BitmapW
         }
     }
 
-    private boolean checkSize(Bitmap bitmap, BitmapFactory.Options options) {
-        int bitmapSize = bitmap != null ? bitmap.getByteCount() : 0;
-        if (bitmapSize > MAX_BITMAP_SIZE) {
-            options.inSampleSize *= 2;
-            return true;
-        }
-        return false;
-    }
 }

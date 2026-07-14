@@ -23,7 +23,9 @@ import com.yalantis.ucrop.util.ImageHeaderParser;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 
@@ -35,6 +37,7 @@ import java.lang.ref.WeakReference;
  * Finally new Bitmap object is created and saved to file.
  */
 public class BitmapCropTask extends AsyncTask<Void, Void, Throwable> {
+    private static final int MIN_CROPPED_HEIGHT = 1;
 
     private static final String TAG = "BitmapCropTask";
 
@@ -160,16 +163,35 @@ public class BitmapCropTask extends AsyncTask<Void, Void, Throwable> {
 
         boolean shouldCrop = shouldCrop(mCroppedImageWidth, mCroppedImageHeight);
         Log.i(TAG, "Should crop: " + shouldCrop);
-
         if (shouldCrop) {
+            checkValidityCropBounds();
             saveImage(Bitmap.createBitmap(mViewBitmap, cropOffsetX, cropOffsetY, mCroppedImageWidth, mCroppedImageHeight));
             if (mCompressFormat.equals(Bitmap.CompressFormat.JPEG)) {
                 copyExifForOutputFile(context);
             }
             return true;
         } else {
-            FileUtils.copyFile(context ,mImageInputUri, mImageOutputUri);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && FileUtils.isContent(mImageInputPath)) {
+                InputStream inputStream = context.getContentResolver().openInputStream(Uri.parse(mImageInputPath));
+                FileUtils.writeFileFromIS(inputStream, new FileOutputStream(mImageOutputPath));
+            } else {
+                FileUtils.copyFile(mImageInputPath, mImageOutputPath);
+            }
             return false;
+        }
+    }
+
+    /**
+     * Check the validity of the crop bounds
+     */
+    private void checkValidityCropBounds() {
+        if (cropOffsetX < 0) {
+            cropOffsetX = 0;
+            mCroppedImageWidth = mViewBitmap.getWidth();
+        }
+        if (cropOffsetY < 0) {
+            cropOffsetY = 0;
+            mCroppedImageHeight = mViewBitmap.getHeight();
         }
     }
 

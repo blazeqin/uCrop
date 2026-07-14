@@ -27,7 +27,7 @@ import java.io.InputStream;
  * Created by Oleksii Shliama (https://github.com/shliama).
  */
 public class BitmapLoadUtils {
-
+    private static final int MAX_BITMAP_SIZE = 100 * 1024 * 1024;   // 100 MB
     private static final String CONTENT_SCHEME = "content";
 
     private static final String TAG = "BitmapLoadUtils";
@@ -53,6 +53,7 @@ public class BitmapLoadUtils {
         return bitmap;
     }
 
+    @Deprecated
     public static int calculateInSampleSize(@NonNull BitmapFactory.Options options, int reqWidth, int reqHeight) {
         // Raw height and width of image
         final int height = options.outHeight;
@@ -67,6 +68,105 @@ public class BitmapLoadUtils {
             }
         }
         return inSampleSize;
+    }
+
+    /**
+     * 计算图片合适压缩比较
+     *
+     * @param srcWidth  src width
+     * @param srcHeight src height
+     * @return
+     */
+    public static int computeSize(int srcWidth, int srcHeight) {
+        srcWidth = srcWidth % 2 == 1 ? srcWidth + 1 : srcWidth;
+        srcHeight = srcHeight % 2 == 1 ? srcHeight + 1 : srcHeight;
+
+        int longSide = Math.max(srcWidth, srcHeight);
+        int shortSide = Math.min(srcWidth, srcHeight);
+
+        float scale = ((float) shortSide / longSide);
+        if (scale <= 1 && scale > 0.5625) {
+            if (longSide < 1664) {
+                return 1;
+            } else if (longSide < 4990) {
+                return 2;
+            } else if (longSide > 4990 && longSide < 10240) {
+                return 4;
+            } else {
+                return longSide / 1280;
+            }
+        } else if (scale <= 0.5625 && scale > 0.5) {
+            return longSide / 1280 == 0 ? 1 : longSide / 1280;
+        } else {
+            return (int) Math.ceil(longSide / (1280.0 / scale));
+        }
+    }
+
+    /**
+     * Gets the zoom of the image
+     *
+     * @param context
+     * @param mInputUri
+     * @return
+     */
+    public static int[] getMaxImageSize(Context context, Uri mInputUri) {
+        if (FileUtils.isHasHttp(mInputUri.toString())) {
+            return new int[]{0, 0};
+        }
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        try {
+            InputStream stream = context.getContentResolver().openInputStream(mInputUri);
+            BitmapFactory.decodeStream(stream, null, options);
+            options.inSampleSize = BitmapLoadUtils.computeSize(options.outWidth,options.outHeight);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+        options.inJustDecodeBounds = false;
+
+        Bitmap decodeSampledBitmap = null;
+
+        boolean decodeAttemptSuccess = false;
+        while (!decodeAttemptSuccess) {
+            try {
+                InputStream stream = context.getContentResolver().openInputStream(mInputUri);
+                try {
+                    decodeSampledBitmap = BitmapFactory.decodeStream(stream, null, options);
+                } finally {
+                    BitmapLoadUtils.close(stream);
+                }
+                if (BitmapLoadUtils.checkSize(decodeSampledBitmap, options)) continue;
+                decodeAttemptSuccess = true;
+            } catch (OutOfMemoryError error) {
+                Log.e(TAG, "doInBackground: BitmapFactory.decodeFileDescriptor: ", error);
+                options.inSampleSize *= 2;
+            } catch (IOException e) {
+                Log.e(TAG, "doInBackground: ImageDecoder.createSource: ", e);
+            }
+        }
+        if (decodeSampledBitmap == null) {
+            return new int[]{0, 0};
+        }
+        return new int[]{decodeSampledBitmap.getWidth(), decodeSampledBitmap.getHeight()};
+    }
+
+    public static boolean checkSize(Bitmap bitmap, BitmapFactory.Options options) {
+        int bitmapSize = bitmap != null ? bitmap.getByteCount() : 0;
+        if (bitmapSize > getTotalMemory()) {
+            options.inSampleSize *= 2;
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Get total memory of current application
+     *
+     * @return
+     */
+    public static long getTotalMemory() {
+        long totalMemory = Runtime.getRuntime().totalMemory();
+        return totalMemory > MAX_BITMAP_SIZE ? MAX_BITMAP_SIZE : totalMemory;
     }
 
     public static int getExifOrientation(@NonNull Context context, @NonNull Uri imageUri) {

@@ -9,16 +9,19 @@ import android.net.Uri;
 import android.util.AttributeSet;
 import android.util.Log;
 
-import com.yalantis.ucrop.callback.BitmapLoadCallback;
-import com.yalantis.ucrop.model.ExifInfo;
-import com.yalantis.ucrop.util.BitmapLoadUtils;
-import com.yalantis.ucrop.util.FastBitmapDrawable;
-import com.yalantis.ucrop.util.RectUtils;
-
 import androidx.annotation.IntRange;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.widget.AppCompatImageView;
+
+import com.yalantis.ucrop.UCropDevelopConfig;
+import com.yalantis.ucrop.UCropImageEngine;
+import com.yalantis.ucrop.callback.BitmapLoadCallback;
+import com.yalantis.ucrop.model.ExifInfo;
+import com.yalantis.ucrop.util.BitmapLoadUtils;
+import com.yalantis.ucrop.util.FastBitmapDrawable;
+import com.yalantis.ucrop.util.FileUtils;
+import com.yalantis.ucrop.util.RectUtils;
 
 /**
  * Created by Oleksii Shliama (https://github.com/shliama).
@@ -143,24 +146,54 @@ public class TransformImageView extends AppCompatImageView {
      * This method takes an Uri as a parameter, then calls method to decode it into Bitmap with specified size.
      *
      * @param imageUri - image Uri
-     * @throws Exception - can throw exception if having problems with decoding Uri or OOM.
      */
-    public void setImageUri(@NonNull Uri imageUri, @Nullable Uri outputUri) throws Exception {
-        int maxBitmapSize = getMaxBitmapSize();
+    public void setImageUri(@NonNull Uri imageUri, @Nullable Uri outputUri, boolean isUseCustomBitmap) {
+        if (UCropDevelopConfig.imageEngine != null && isUseCustomBitmap) {
+            useCustomLoaderCrop(imageUri, outputUri);
+        } else {
+            useDefaultLoaderCrop(imageUri, outputUri);
+        }
+    }
 
+    /**
+     * use uCrop custom loader
+     *
+     * @param imageUri
+     * @param outputUri
+     */
+    private void useCustomLoaderCrop(@NonNull final Uri imageUri, @Nullable final Uri outputUri) {
+        int[] maxImageSize = BitmapLoadUtils.getMaxImageSize(getContext(), imageUri);
+        if (maxImageSize[0] > 0 && maxImageSize[1] > 0) {
+            UCropDevelopConfig.imageEngine.loadImage(getContext(), imageUri, maxImageSize[0], maxImageSize[1], new UCropImageEngine.OnCallbackListener<Bitmap>() {
+                @Override
+                public void onCall(Bitmap bitmap) {
+                    if (bitmap == null) {
+                        useDefaultLoaderCrop(imageUri, outputUri);
+                    } else {
+                        Bitmap copyBitmap = bitmap.copy(bitmap.getConfig(), true);
+                        setBitmapLoadedResult(copyBitmap, new ExifInfo(0, 0, 0), imageUri, outputUri);
+                    }
+                }
+            });
+        } else {
+            useDefaultLoaderCrop(imageUri, outputUri);
+        }
+    }
+
+    /**
+     * use uCrop default loader
+     *
+     * @param imageUri
+     * @param outputUri
+     */
+    private void useDefaultLoaderCrop(@NonNull Uri imageUri, @Nullable Uri outputUri) {
+        int maxBitmapSize = getMaxBitmapSize();
         BitmapLoadUtils.decodeBitmapInBackground(getContext(), imageUri, outputUri, maxBitmapSize, maxBitmapSize,
                 new BitmapLoadCallback() {
 
                     @Override
                     public void onBitmapLoaded(@NonNull Bitmap bitmap, @NonNull ExifInfo exifInfo, @NonNull Uri imageInputUri, @Nullable Uri imageOutputUri) {
-                        mImageInputUri = imageInputUri;
-                        mImageOutputUri = imageOutputUri;
-                        mImageInputPath = imageInputUri.getPath();
-                        mImageOutputPath = imageOutputUri != null ? imageOutputUri.getPath() : null;
-                        mExifInfo = exifInfo;
-
-                        mBitmapDecoded = true;
-                        setImageBitmap(bitmap);
+                        setBitmapLoadedResult(bitmap, exifInfo, imageInputUri, imageOutputUri);
                     }
 
                     @Override
@@ -171,6 +204,26 @@ public class TransformImageView extends AppCompatImageView {
                         }
                     }
                 });
+    }
+
+    /**
+     * bitmap loader complete
+     *
+     * @param bitmap
+     * @param exifInfo
+     * @param imageInputUri
+     * @param imageOutputUri
+     */
+    public void setBitmapLoadedResult(@NonNull Bitmap bitmap, @NonNull ExifInfo exifInfo, @NonNull Uri imageInputUri, @Nullable Uri imageOutputUri) {
+        mImageInputUri = imageInputUri;
+        mImageOutputUri = imageOutputUri;
+        mImageInputPath = FileUtils.isContent(imageInputUri.toString()) ? imageInputUri.toString() : imageInputUri.getPath();
+        mImageOutputPath = imageOutputUri != null ? FileUtils.isContent(imageOutputUri.toString()) ? imageOutputUri.toString()
+                : imageOutputUri.getPath() : null;
+        mExifInfo = exifInfo;
+
+        mBitmapDecoded = true;
+        setImageBitmap(bitmap);
     }
 
     /**

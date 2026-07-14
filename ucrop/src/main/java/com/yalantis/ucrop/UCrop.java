@@ -7,12 +7,7 @@ import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Parcelable;
-
-import com.yalantis.ucrop.model.AspectRatio;
-
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Locale;
+import android.provider.MediaStore;
 
 import androidx.annotation.ColorInt;
 import androidx.annotation.DrawableRes;
@@ -20,8 +15,13 @@ import androidx.annotation.FloatRange;
 import androidx.annotation.IntRange;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.appcompat.app.AppCompatActivity;
 import androidx.fragment.app.Fragment;
+
+import com.yalantis.ucrop.model.AspectRatio;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Locale;
 
 /**
  * Created by Oleksii Shliama (https://github.com/shliama).
@@ -29,12 +29,13 @@ import androidx.fragment.app.Fragment;
  * Builder class to ease Intent setup.
  */
 public class UCrop {
-
     public static final int REQUEST_CROP = 69;
     public static final int RESULT_ERROR = 96;
     public static final int MIN_SIZE = 10;
 
-    private static final String EXTRA_PREFIX = BuildConfig.APPLICATION_ID;
+    private static final String EXTRA_PREFIX = BuildConfig.LIBRARY_PACKAGE_NAME;
+    public static final String EXTRA_CROP_TOTAL_DATA_SOURCE = EXTRA_PREFIX + ".CropTotalDataSource";
+    public static final String EXTRA_CROP_INPUT_ORIGINAL = EXTRA_PREFIX + ".CropInputOriginal";
 
     public static final String EXTRA_INPUT_URI = EXTRA_PREFIX + ".InputUri";
     public static final String EXTRA_OUTPUT_URI = EXTRA_PREFIX + ".OutputUri";
@@ -59,16 +60,71 @@ public class UCrop {
      *
      * @param source      Uri for image to crop
      * @param destination Uri for saving the cropped image
+     * @param totalSource crop data source for list
      */
-    public static UCrop of(@NonNull Uri source, @NonNull Uri destination) {
+    public static UCrop of(@NonNull Uri source, @NonNull Uri destination, ArrayList<String> totalSource) {
+        if (totalSource == null || totalSource.size() <= 0) {
+            throw new IllegalArgumentException("Missing required parameters, count cannot be less than 1");
+        }
+        if (totalSource.size() == 1) {
+            return new UCrop(source, destination);
+        }
+        return new UCrop(source, destination, totalSource);
+    }
+
+    /**
+     * This method creates new Intent builder and sets both source and destination image URIs.
+     *
+     * @param source      Uri for image to crop
+     * @param destination Uri for saving the cropped image
+     */
+    public static <T> UCrop of(@NonNull Uri source, @NonNull Uri destination) {
         return new UCrop(source, destination);
     }
 
+    /**
+     * This method creates new Intent builder and sets both source and destination image URIs.
+     *
+     * @param source      Uri for image to crop
+     * @param destination Uri for saving the cropped image
+     */
     private UCrop(@NonNull Uri source, @NonNull Uri destination) {
         mCropIntent = new Intent();
         mCropOptionsBundle = new Bundle();
         mCropOptionsBundle.putParcelable(EXTRA_INPUT_URI, source);
         mCropOptionsBundle.putParcelable(EXTRA_OUTPUT_URI, destination);
+    }
+
+    /**
+     * This method creates new Intent builder and sets both source and destination image URIs.
+     *
+     * @param source      Uri for image to crop
+     * @param destination Uri for saving the cropped image
+     * @param totalSource crop total data
+     */
+    private UCrop(@NonNull Uri source, @NonNull Uri destination, ArrayList<String> totalSource) {
+        mCropIntent = new Intent();
+        mCropOptionsBundle = new Bundle();
+        mCropOptionsBundle.putParcelable(EXTRA_INPUT_URI, source);
+        mCropOptionsBundle.putParcelable(EXTRA_OUTPUT_URI, destination);
+        mCropOptionsBundle.putStringArrayList(EXTRA_CROP_TOTAL_DATA_SOURCE, totalSource);
+    }
+
+    /**
+     * Set Multiple Crop gallery Preview Image Engine
+     *
+     * @param engine
+     * @return
+     */
+    public void setImageEngine(UCropImageEngine engine) {
+        ArrayList<String> dataSource = mCropOptionsBundle.getStringArrayList(EXTRA_CROP_TOTAL_DATA_SOURCE);
+        boolean isUseBitmap = mCropOptionsBundle.getBoolean(UCrop.Options.EXTRA_CROP_CUSTOM_LOADER_BITMAP, false);
+        if ((dataSource != null && dataSource.size() > 1) || isUseBitmap) {
+            if (engine == null) {
+                throw new NullPointerException("Missing ImageEngine,please implement UCrop.setImageEngine");
+            }
+        }
+        UCropDevelopConfig.imageEngine = engine;
     }
 
     /**
@@ -158,12 +214,27 @@ public class UCrop {
     }
 
     /**
+     * Send the crop Intent with a custom request code
+     *
+     * @param fragment    Fragment to receive result
+     * @param requestCode requestCode for result
+     */
+    public void startEdit(@NonNull Context context, @NonNull Fragment fragment, int requestCode) {
+        fragment.startActivityForResult(getIntent(context), requestCode);
+    }
+
+    /**
      * Get Intent to start {@link UCropActivity}
      *
      * @return Intent for {@link UCropActivity}
      */
     public Intent getIntent(@NonNull Context context) {
-        mCropIntent.setClass(context, UCropActivity.class);
+        ArrayList<String> dataSource = mCropOptionsBundle.getStringArrayList(EXTRA_CROP_TOTAL_DATA_SOURCE);
+        if (dataSource != null && dataSource.size() > 1) {
+            mCropIntent.setClass(context, UCropMultipleActivity.class);
+        } else {
+            mCropIntent.setClass(context, UCropActivity.class);
+        }
         mCropIntent.putExtras(mCropOptionsBundle);
         return mCropIntent;
     }
@@ -189,7 +260,7 @@ public class UCrop {
      */
     @Nullable
     public static Uri getOutput(@NonNull Intent intent) {
-        return intent.getParcelableExtra(EXTRA_OUTPUT_URI);
+        return intent.getParcelableExtra(UCrop.EXTRA_OUTPUT_URI);
     }
 
     /**
@@ -221,6 +292,24 @@ public class UCrop {
     }
 
     /**
+     * Retrieve the x of the cropped offset x
+     *
+     * @param intent crop result intent
+     */
+    public static int getOutputImageOffsetX(@NonNull Intent intent) {
+        return intent.getIntExtra(EXTRA_OUTPUT_OFFSET_X, 0);
+    }
+
+    /**
+     * Retrieve the y of the cropped offset y
+     *
+     * @param intent crop result intent
+     */
+    public static int getOutputImageOffsetY(@NonNull Intent intent) {
+        return intent.getIntExtra(EXTRA_OUTPUT_OFFSET_Y, 0);
+    }
+
+    /**
      * Method retrieves error from the result intent.
      *
      * @param result crop result Intent
@@ -240,6 +329,22 @@ public class UCrop {
         public static final String EXTRA_COMPRESSION_FORMAT_NAME = EXTRA_PREFIX + ".CompressionFormatName";
         public static final String EXTRA_COMPRESSION_QUALITY = EXTRA_PREFIX + ".CompressionQuality";
 
+        public static final String EXTRA_CROP_OUTPUT_DIR = EXTRA_PREFIX + ".CropOutputDir";
+
+        public static final String EXTRA_CROP_OUTPUT_FILE_NAME = EXTRA_PREFIX + ".CropOutputFileName";
+
+        public static final String EXTRA_CROP_FORBID_GIF_WEBP = EXTRA_PREFIX + ".ForbidCropGifWebp";
+
+        public static final String EXTRA_CROP_FORBID_SKIP = EXTRA_PREFIX + ".ForbidSkipCrop";
+
+        public static final String EXTRA_DARK_STATUS_BAR_BLACK = EXTRA_PREFIX + ".isDarkStatusBarBlack";
+
+        public static final String EXTRA_DRAG_IMAGES = EXTRA_PREFIX + ".isDragImages";
+
+        public static final String EXTRA_CROP_CUSTOM_LOADER_BITMAP = EXTRA_PREFIX + ".CustomLoaderCropBitmap";
+
+        public static final String EXTRA_CROP_DRAG_CENTER = EXTRA_PREFIX + ".DragSmoothToCenter";
+
         public static final String EXTRA_ALLOWED_GESTURES = EXTRA_PREFIX + ".AllowedGestures";
 
         public static final String EXTRA_MAX_BITMAP_SIZE = EXTRA_PREFIX + ".MaxBitmapSize";
@@ -247,6 +352,7 @@ public class UCrop {
         public static final String EXTRA_IMAGE_TO_CROP_BOUNDS_ANIM_DURATION = EXTRA_PREFIX + ".ImageToCropBoundsAnimDuration";
 
         public static final String EXTRA_DIMMED_LAYER_COLOR = EXTRA_PREFIX + ".DimmedLayerColor";
+        public static final String EXTRA_CIRCLE_STROKE_COLOR = EXTRA_PREFIX + ".CircleStrokeColor";
         public static final String EXTRA_CIRCLE_DIMMED_LAYER = EXTRA_PREFIX + ".CircleDimmedLayer";
 
         public static final String EXTRA_SHOW_CROP_FRAME = EXTRA_PREFIX + ".ShowCropFrame";
@@ -254,10 +360,13 @@ public class UCrop {
         public static final String EXTRA_CROP_FRAME_STROKE_WIDTH = EXTRA_PREFIX + ".CropFrameStrokeWidth";
 
         public static final String EXTRA_SHOW_CROP_GRID = EXTRA_PREFIX + ".ShowCropGrid";
+
         public static final String EXTRA_CROP_GRID_ROW_COUNT = EXTRA_PREFIX + ".CropGridRowCount";
         public static final String EXTRA_CROP_GRID_COLUMN_COUNT = EXTRA_PREFIX + ".CropGridColumnCount";
         public static final String EXTRA_CROP_GRID_COLOR = EXTRA_PREFIX + ".CropGridColor";
         public static final String EXTRA_CROP_GRID_STROKE_WIDTH = EXTRA_PREFIX + ".CropGridStrokeWidth";
+        public static final String EXTRA_CIRCLE_STROKE_WIDTH_LAYER = EXTRA_PREFIX + ".CircleStrokeWidth";
+        public static final String EXTRA_GALLERY_BAR_BACKGROUND = EXTRA_PREFIX + ".GalleryBarBackground";
 
         public static final String EXTRA_TOOL_BAR_COLOR = EXTRA_PREFIX + ".ToolbarColor";
         public static final String EXTRA_STATUS_BAR_COLOR = EXTRA_PREFIX + ".StatusBarColor";
@@ -265,6 +374,7 @@ public class UCrop {
 
         public static final String EXTRA_UCROP_WIDGET_COLOR_TOOLBAR = EXTRA_PREFIX + ".UcropToolbarWidgetColor";
         public static final String EXTRA_UCROP_TITLE_TEXT_TOOLBAR = EXTRA_PREFIX + ".UcropToolbarTitleText";
+        public static final String EXTRA_UCROP_TITLE_TEXT_SIZE_TOOLBAR = EXTRA_PREFIX + ".UcropToolbarTitleTextSize";
         public static final String EXTRA_UCROP_WIDGET_CANCEL_DRAWABLE = EXTRA_PREFIX + ".UcropToolbarCancelDrawable";
         public static final String EXTRA_UCROP_WIDGET_CROP_DRAWABLE = EXTRA_PREFIX + ".UcropToolbarCropDrawable";
 
@@ -275,6 +385,9 @@ public class UCrop {
 
         public static final String EXTRA_ASPECT_RATIO_SELECTED_BY_DEFAULT = EXTRA_PREFIX + ".AspectRatioSelectedByDefault";
         public static final String EXTRA_ASPECT_RATIO_OPTIONS = EXTRA_PREFIX + ".AspectRatioOptions";
+        public static final String EXTRA_SKIP_CROP_MIME_TYPE = EXTRA_PREFIX + ".SkipCropMimeType";
+
+        public static final String EXTRA_MULTIPLE_ASPECT_RATIO = EXTRA_PREFIX + ".MultipleAspectRatio";
 
         public static final String EXTRA_UCROP_ROOT_VIEW_BACKGROUND_COLOR = EXTRA_PREFIX + ".UcropRootViewBackgroundColor";
 
@@ -295,6 +408,58 @@ public class UCrop {
          */
         public void setCompressionFormat(@NonNull Bitmap.CompressFormat format) {
             mOptionBundle.putString(EXTRA_COMPRESSION_FORMAT_NAME, format.name());
+        }
+
+        /**
+         * Set one of {@link context.getExternalFilesDir()} The path that will be used to save
+         * when clipping multiple drawings
+         * Valid when multiple pictures are cropped
+         */
+        public void setCropOutputPathDir(@NonNull String dir) {
+            mOptionBundle.putString(EXTRA_CROP_OUTPUT_DIR, dir);
+        }
+
+        /**
+         * File name after clipping output
+         * Valid when multiple pictures are cropped
+         * <p>
+         * When multiple pictures are cropped, the front will automatically keep up with the timestamp
+         * </p>
+         */
+        public void setCropOutputFileName(@NonNull String fileName) {
+            mOptionBundle.putString(EXTRA_CROP_OUTPUT_FILE_NAME, fileName);
+        }
+
+        /**
+         * @param isForbidSkipCrop - It is forbidden to skip when cutting multiple drawings
+         */
+        public void isForbidSkipMultipleCrop(boolean isForbidSkipCrop) {
+            mOptionBundle.putBoolean(EXTRA_CROP_FORBID_SKIP, isForbidSkipCrop);
+        }
+
+        /**
+         * Get the bitmap of the uCrop resource using the custom loader
+         *
+         * @param isUseBitmap
+         */
+        public void isUseCustomLoaderBitmap(boolean isUseBitmap) {
+            mOptionBundle.putBoolean(EXTRA_CROP_CUSTOM_LOADER_BITMAP, isUseBitmap);
+        }
+
+        /**
+         * isDragCenter
+         *
+         * @param isDragCenter Crop and drag automatically center
+         */
+        public void isCropDragSmoothToCenter(boolean isDragCenter) {
+            mOptionBundle.putBoolean(EXTRA_CROP_DRAG_CENTER, isDragCenter);
+        }
+
+        /**
+         * @param isForbidCropGifWebp - Do you need to support clipping dynamic graphs gif or webp
+         */
+        public void isForbidCropGifWebp(boolean isForbidCropGifWebp) {
+            mOptionBundle.putBoolean(EXTRA_CROP_FORBID_GIF_WEBP, isForbidCropGifWebp);
         }
 
         /**
@@ -345,6 +510,13 @@ public class UCrop {
          */
         public void setDimmedLayerColor(@ColorInt int color) {
             mOptionBundle.putInt(EXTRA_DIMMED_LAYER_COLOR, color);
+        }
+
+        /**
+         * @param color - desired color of dimmed stroke area around the crop bounds
+         */
+        public void setCircleStrokeColor(@ColorInt int color) {
+            mOptionBundle.putInt(EXTRA_CIRCLE_STROKE_COLOR, color);
         }
 
         /**
@@ -411,6 +583,20 @@ public class UCrop {
         }
 
         /**
+         * @param width Set the circular clipping border
+         */
+        public void setCircleStrokeWidth(@IntRange(from = 0) int width) {
+            mOptionBundle.putInt(EXTRA_CIRCLE_STROKE_WIDTH_LAYER, width);
+        }
+
+        /**
+         * @param color - desired resolved color of the gallery bar background
+         */
+        public void setCropGalleryBarBackgroundResources(@ColorInt int color) {
+            mOptionBundle.putInt(EXTRA_GALLERY_BAR_BACKGROUND, color);
+        }
+
+        /**
          * @param color - desired resolved color of the toolbar
          */
         public void setToolbarColor(@ColorInt int color) {
@@ -422,6 +608,23 @@ public class UCrop {
          */
         public void setStatusBarColor(@ColorInt int color) {
             mOptionBundle.putInt(EXTRA_STATUS_BAR_COLOR, color);
+        }
+
+
+        /**
+         * @param Is the font of the status bar black
+         */
+        public void isDarkStatusBarBlack(boolean isDarkStatusBarBlack) {
+            mOptionBundle.putBoolean(EXTRA_DARK_STATUS_BAR_BLACK, isDarkStatusBarBlack);
+        }
+
+        /**
+         * Can I drag and drop images when crop
+         *
+         * @param isDragImages
+         */
+        public void isDragCropImages(boolean isDragImages) {
+            mOptionBundle.putBoolean(EXTRA_DRAG_IMAGES, isDragImages);
         }
 
         /**
@@ -443,6 +646,15 @@ public class UCrop {
          */
         public void setToolbarTitle(@Nullable String text) {
             mOptionBundle.putString(EXTRA_UCROP_TITLE_TEXT_TOOLBAR, text);
+        }
+
+        /**
+         * @param textSize - desired text for Toolbar title
+         */
+        public void setToolbarTitleSize(int textSize) {
+            if (textSize > 0) {
+                mOptionBundle.putInt(EXTRA_UCROP_TITLE_TEXT_SIZE_TOOLBAR, textSize);
+            }
         }
 
         /**
@@ -487,13 +699,25 @@ public class UCrop {
          * @param aspectRatio       - list of aspect ratio options that are available to user
          */
         public void setAspectRatioOptions(int selectedByDefault, AspectRatio... aspectRatio) {
-            if (selectedByDefault > aspectRatio.length) {
+            if (selectedByDefault >= aspectRatio.length) {
                 throw new IllegalArgumentException(String.format(Locale.US,
-                        "Index [selectedByDefault = %d] cannot be higher than aspect ratio options count [count = %d].",
+                        "Index [selectedByDefault = %d] (0-based) cannot be higher or equal than aspect ratio options count [count = %d].",
                         selectedByDefault, aspectRatio.length));
             }
             mOptionBundle.putInt(EXTRA_ASPECT_RATIO_SELECTED_BY_DEFAULT, selectedByDefault);
             mOptionBundle.putParcelableArrayList(EXTRA_ASPECT_RATIO_OPTIONS, new ArrayList<Parcelable>(Arrays.asList(aspectRatio)));
+        }
+
+        /**
+         * Skip crop mimeType
+         *
+         * @param mimeTypes Use example {@link { image/gift or image/webp ... }}
+         * @return
+         */
+        public void setSkipCropMimeType(String... mimeTypes) {
+            if (mimeTypes != null && mimeTypes.length > 0) {
+                mOptionBundle.putStringArrayList(EXTRA_SKIP_CROP_MIME_TYPE, new ArrayList<>(Arrays.asList(mimeTypes)));
+            }
         }
 
         /**
@@ -514,6 +738,21 @@ public class UCrop {
             mOptionBundle.putFloat(EXTRA_ASPECT_RATIO_X, x);
             mOptionBundle.putFloat(EXTRA_ASPECT_RATIO_Y, y);
         }
+
+        /**
+         * The corresponding crop scale of each graph in multi graph crop
+         *
+         * @param aspectRatio - The corresponding crop scale of each graph in multi graph crop
+         */
+        public void setMultipleCropAspectRatio(AspectRatio... aspectRatio) {
+            float aspectRatioX = mOptionBundle.getFloat(EXTRA_ASPECT_RATIO_X, 0);
+            float aspectRatioY = mOptionBundle.getFloat(EXTRA_ASPECT_RATIO_Y, 0);
+            if (aspectRatio.length > 0 && aspectRatioX <= 0 && aspectRatioY <= 0) {
+                withAspectRatio(aspectRatio[0].getAspectRatioX(), aspectRatio[0].getAspectRatioY());
+            }
+            mOptionBundle.putParcelableArrayList(EXTRA_MULTIPLE_ASPECT_RATIO, new ArrayList<Parcelable>(Arrays.asList(aspectRatio)));
+        }
+
 
         /**
          * Set an aspect ratio for crop bounds that is evaluated from source image width and height.
